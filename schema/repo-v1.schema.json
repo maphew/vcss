@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://specs.example.org/reposync/v1/repo.schema.json",
+  "title": "RepoJsonDocument",
+  "description": "Validation schema for RFC-0001 repo.json repository syndication documents.",
+  "type": "object",
+  "required": [
+    "version",
+    "name",
+    "vcs",
+    "authority_url",
+    "clone_urls"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$",
+      "maxLength": 64
+    },
+    "vcs": {
+      "type": "string"
+    },
+    "authority_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "clone_urls": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/cloneUrl"
+      }
+    },
+    "display_name": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "license": {
+      "type": "string"
+    },
+    "maintainer": {
+      "$ref": "#/$defs/maintainer"
+    },
+    "mirrors": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/mirror"
+      }
+    },
+    "latest_release": {
+      "$ref": "#/$defs/release"
+    }
+  },
+  "$defs": {
+    "cloneUrl": {
+      "type": "object",
+      "required": [
+        "protocol",
+        "url"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "https",
+            "fossil",
+            "ssh",
+            "git"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^(https|fossil|ssh|git)://|^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:"
+        }
+      }
+    },
+    "maintainer": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "did": {
+          "type": "string",
+          "pattern": "^did:[a-z0-9]+:[a-zA-Z0-9._:%-]+$"
+        }
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "required": [
+        "url",
+        "type"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^(https|ssh|git)://|^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "export"
+          ]
+        },
+        "sync_status_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "required": [
+        "tag",
+        "artifact",
+        "date"
+      ],
+      "properties": {
+        "tag": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "artifact": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{16,64}$"
+        },
+        "date": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

@@ -19,7 +19,7 @@ Most attempts to decentralize code hosting (such as ForgeFed or ActivityPub-base
 
 This repository holds the initial working draft of RFC-0001, the RFC-0002 ATProto projection draft and Lexicons, Draft 2020-12 JSON Schemas, a reference Python CLI (`reposync.py`) and standalone tools, an example Fossil hook, a live GitHub Pages demo, and a test suite.
 
-**Live demo:** <https://maphew.github.io/vcss/> (serves `/.well-known/repo.json`, sample Fossil and Jujutsu descriptors, `feed.xml`, `catalog.json`, and an ATProto dry-run payload).
+**Live demo:** <https://maphew.github.io/vcss/> (GitHub-like multi-VCS discovery directory built over static `repo.json` descriptors, plus `/.well-known/repo.json`, `feed.xml`, `catalog.json`, and an ATProto dry-run payload).
 
 ## Quick Start
 
@@ -60,7 +60,8 @@ uv run python -m unittest discover -s tests -v
 - `src/validate_repo_json.py` - Standalone schema validator CLI.
 - `src/feed_repo_json.py` - Standalone remote `repo.json` fetcher/validator emitting Markdown, JSON catalog, or Atom 1.0 feeds.
 - `scripts/on-fossil-event.sh` - Example shell hook for generating and validating `repo.json` on Fossil check-ins/tags.
-- `scripts/build_demo_site.py` - Builds the static GitHub Pages demo site (`_site/`).
+- `scripts/build_demo_site.py` - Builds the static GitHub Pages discovery demo site (`_site/`) from `site/` assets and validated `repo.json` descriptors.
+- `site/` - Static CSS, JS, and seed data for the interactive discovery directory (`style.css`, `app.js`, `seed_repos.json`).
 - `.github/workflows/pages.yml` - Runs tests, builds the demo site, and deploys to GitHub Pages.
 - `tests/test_gen_repo_json.py` - `unittest` suite covering VCS detection, CLI overrides, error handling, and JSON output.
 - `tests/test_reposync_and_validators.py` - `unittest` suite covering JSON schemas, ATProto Lexicons/publishing, demo site generation, `validate_repo_json.py`, `feed_repo_json.py`, and `reposync.py`.

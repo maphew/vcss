@@ -349,22 +349,58 @@ class TestDemoSiteBuild(unittest.TestCase):
     def test_build_demo_site_produces_valid_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "site"
-            summary = build_demo_site.build_site(
-                out_dir, base_url="https://maphew.github.io/vcss"
-            )
-            self.assertEqual(len(summary["descriptors"]), 3)
+            base_url = "https://maphew.github.io/vcss"
+            summary = build_demo_site.build_site(out_dir, base_url=base_url)
+            self.assertEqual(len(summary["descriptors"]), 17)
+            self.assertEqual(len(summary["strict_descriptors"]), 3)
             self.assertTrue((out_dir / ".nojekyll").exists())
             self.assertTrue((out_dir / ".well-known" / "repo.json").exists())
+            self.assertTrue((out_dir / "seeds" / "mhwcode" / "repo.json").exists())
+            self.assertTrue((out_dir / "seeds" / "mdo" / "repo.json").exists())
+            self.assertTrue((out_dir / "seeds" / "uvs" / "repo.json").exists())
             self.assertTrue((out_dir / "demo" / "fossil-demo" / "repo.json").exists())
+            self.assertTrue((out_dir / "demo" / "fossil-demo" / "index.html").exists())
             self.assertTrue((out_dir / "demo" / "jj-demo" / "repo.json").exists())
+            self.assertTrue((out_dir / "demo" / "jj-demo" / "index.html").exists())
             self.assertTrue((out_dir / "index.html").exists())
+            self.assertTrue((out_dir / "assets" / "style.css").exists())
+            self.assertTrue((out_dir / "assets" / "app.js").exists())
             self.assertTrue((out_dir / "atproto-dry-run.json").exists())
+
+            index_html = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('id="initial-catalog"', index_html)
+            self.assertIn('data-theme-value="light"', index_html)
+            self.assertIn('data-theme-value="dark"', index_html)
+            self.assertIn('data-theme-value="system"', index_html)
+            self.assertIn("assets/style.css", index_html)
+            self.assertIn("assets/app.js", index_html)
 
             feed_root = ET.fromstring((out_dir / "feed.xml").read_text(encoding="utf-8"))
             self.assertTrue(feed_root.tag.endswith("feed"))
 
             catalog = json.loads((out_dir / "catalog.json").read_text(encoding="utf-8"))
-            self.assertEqual(len(catalog["repositories"]), 3)
+            self.assertEqual(len(catalog["repositories"]), 17)
+            names = {r["name"] for r in catalog["repositories"]}
+            self.assertTrue({"vcss", "mhwcode", "uvs", "mdo", "beady", "fossil-demo", "jj-demo"}.issubset(names))
+            vcs_kinds = {r["vcs"] for r in catalog["repositories"]}
+            self.assertTrue({"git", "fossil", "jj"}.issubset(vcs_kinds))
+            for entry in catalog["repositories"]:
+                self.assertIn("description", entry)
+                self.assertIn("license", entry)
+                self.assertIn("maintainer", entry)
+
+            # Verify every same-origin descriptor passes strict host-matching validation
+            validator = Draft202012Validator(feed_mod.SCHEMA)
+            for desc_url in summary["strict_descriptors"]:
+                rel = desc_url.removeprefix(base_url + "/")
+                doc = json.loads((out_dir / rel).read_text(encoding="utf-8"))
+                self.assertEqual(feed_mod.validate_doc(validator, doc, desc_url), [])
+
+            # Verify every descriptor (including seeded GitHub repos) conforms to the JSON schema
+            for desc_url in summary["descriptors"]:
+                rel = desc_url.removeprefix(base_url + "/")
+                doc = json.loads((out_dir / rel).read_text(encoding="utf-8"))
+                self.assertEqual(list(validator.iter_errors(doc)), [])
 
 
 if __name__ == "__main__":

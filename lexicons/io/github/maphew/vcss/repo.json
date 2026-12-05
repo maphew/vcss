@@ -1,0 +1,166 @@
+{
+  "lexicon": 1,
+  "id": "io.github.maphew.vcss.repo",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "ATProto projection of an RFC-0001 repo.json repository descriptor.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "specVersion",
+          "name",
+          "vcs",
+          "authorityUrl",
+          "cloneUrls",
+          "updatedAt"
+        ],
+        "properties": {
+          "specVersion": {
+            "type": "string",
+            "const": "1.0",
+            "maxLength": 16
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "vcs": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "authorityUrl": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "feedUrl": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "description": "Canonical HTTPS URL where repo.json is served for bidirectional DID verification."
+          },
+          "cloneUrls": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 16,
+            "items": {
+              "type": "ref",
+              "ref": "#cloneUrl"
+            }
+          },
+          "displayName": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "license": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "tags": {
+            "type": "array",
+            "maxLength": 32,
+            "items": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          "mirrors": {
+            "type": "array",
+            "maxLength": 16,
+            "items": {
+              "type": "ref",
+              "ref": "#mirror"
+            }
+          },
+          "latestRelease": {
+            "type": "ref",
+            "ref": "#release"
+          },
+          "alsoKnownAs": {
+            "type": "array",
+            "maxLength": 16,
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "maxLength": 2048
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "cloneUrl": {
+      "type": "object",
+      "required": [
+        "protocol",
+        "url"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "required": [
+        "url",
+        "type"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "type": {
+          "type": "string",
+          "knownValues": [
+            "exact",
+            "export"
+          ],
+          "maxLength": 16
+        },
+        "syncStatusUrl": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "required": [
+        "tag",
+        "date"
+      ],
+      "properties": {
+        "tag": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "artifact": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,13 +13,16 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 MAX_BYTES = 1_048_576  # 1 MiB cap per RFC-0001 Section 4
+ATPROTO_REPO_COLLECTION = "io.github.maphew.vcss.repo"
+ATPROTO_RELEASE_COLLECTION = "io.github.maphew.vcss.release"
+DEFAULT_ATPROTO_PDS = "https://bsky.social"
 
 SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -51,6 +55,16 @@ SCHEMA: dict[str, Any] = {
             "items": {"$ref": "#/$defs/mirror"},
         },
         "latest_release": {"$ref": "#/$defs/release"},
+        "also_known_as": {
+            "type": "array",
+            "uniqueItems": True,
+            "maxItems": 16,
+            "items": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9+.-]*:",
+            },
+        },
     },
     "$defs": {
         "cloneUrl": {
@@ -262,6 +276,14 @@ def build_descriptor(args: argparse.Namespace) -> dict[str, Any]:
         doc["latest_release"] = rel
     elif hinted_release and not args.release_tag:
         doc["latest_release"] = hinted_release
+
+    also_known_as: list[str] = []
+    for uri in getattr(args, "also_known_as", None) or []:
+        cleaned = uri.strip()
+        if cleaned and cleaned not in also_known_as:
+            also_known_as.append(cleaned)
+    if also_known_as:
+        doc["also_known_as"] = also_known_as[:16]
 
     return doc
 
@@ -480,6 +502,254 @@ def cmd_feed(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sanitize_rkey(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._:~-]", "-", raw).strip("-")
+    return (cleaned or "record")[:512]
+
+
+def build_atproto_operations(
+    doc: dict[str, Any],
+    repo_did: str,
+    feed_url: str | None = None,
+    include_release: bool = True,
+    post_bsky: bool = False,
+    now_iso: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build ATProto XRPC putRecord/createRecord payloads from a validated repo.json."""
+    timestamp = now_iso or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    repo_record: dict[str, Any] = {
+        "$type": ATPROTO_REPO_COLLECTION,
+        "specVersion": doc["version"],
+        "name": doc["name"],
+        "vcs": doc["vcs"],
+        "authorityUrl": doc["authority_url"],
+        "cloneUrls": doc["clone_urls"],
+        "updatedAt": timestamp,
+    }
+    if feed_url:
+        repo_record["feedUrl"] = feed_url
+    if doc.get("display_name"):
+        repo_record["displayName"] = doc["display_name"]
+    if doc.get("description"):
+        repo_record["description"] = doc["description"]
+    if doc.get("license"):
+        repo_record["license"] = doc["license"]
+    if doc.get("tags"):
+        repo_record["tags"] = doc["tags"]
+    if doc.get("mirrors"):
+        repo_record["mirrors"] = [
+            {
+                "url": m["url"],
+                "type": m["type"],
+                **({"syncStatusUrl": m["sync_status_url"]} if m.get("sync_status_url") else {}),
+            }
+            for m in doc["mirrors"]
+        ]
+    if doc.get("latest_release"):
+        repo_record["latestRelease"] = doc["latest_release"]
+    if doc.get("also_known_as"):
+        repo_record["alsoKnownAs"] = doc["also_known_as"]
+
+    repo_rkey = _sanitize_rkey(doc["name"])
+    ops: list[dict[str, Any]] = [
+        {
+            "endpoint": "com.atproto.repo.putRecord",
+            "payload": {
+                "repo": repo_did,
+                "collection": ATPROTO_REPO_COLLECTION,
+                "rkey": repo_rkey,
+                "record": repo_record,
+            },
+        }
+    ]
+
+    rel = doc.get("latest_release")
+    if include_release and rel:
+        rel_record: dict[str, Any] = {
+            "$type": ATPROTO_RELEASE_COLLECTION,
+            "repoUri": f"at://{repo_did}/{ATPROTO_REPO_COLLECTION}/{repo_rkey}",
+            "name": doc["name"],
+            "vcs": doc["vcs"],
+            "tag": rel["tag"],
+            "date": rel["date"],
+            "authorityUrl": doc["authority_url"],
+            "createdAt": timestamp,
+        }
+        if rel.get("artifact"):
+            rel_record["artifact"] = rel["artifact"]
+        ops.append(
+            {
+                "endpoint": "com.atproto.repo.putRecord",
+                "payload": {
+                    "repo": repo_did,
+                    "collection": ATPROTO_RELEASE_COLLECTION,
+                    "rkey": _sanitize_rkey(f"{doc['name']}-{rel['tag']}"),
+                    "record": rel_record,
+                },
+            }
+        )
+
+    if post_bsky:
+        title = doc.get("display_name") or doc["name"]
+        if rel:
+            text = f"{title} {rel['tag']} ({doc['vcs']}) released: {doc['authority_url']}"
+        else:
+            text = f"{title} ({doc['vcs']}): {doc['authority_url']}"
+        ops.append(
+            {
+                "endpoint": "com.atproto.repo.createRecord",
+                "payload": {
+                    "repo": repo_did,
+                    "collection": "app.bsky.feed.post",
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "text": text[:300],
+                        "createdAt": timestamp,
+                    },
+                },
+            }
+        )
+
+    return ops
+
+
+def _xrpc_post(
+    pds: str,
+    endpoint: str,
+    payload: dict[str, Any],
+    bearer_token: str | None = None,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    base = pds.rstrip("/")
+    parsed = urlparse(base)
+    if parsed.scheme != "https":
+        raise ValueError(f"PDS URL must use https://, got: {pds}")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "reposync-cli/1.0",
+    }
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    req = Request(
+        f"{base}/xrpc/{endpoint}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"XRPC {endpoint} failed ({exc.code}): {body}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError(f"XRPC {endpoint} network error: {exc}") from exc
+
+
+def cmd_publish_atproto(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    if not path.exists():
+        print(f"Error: file not found: {path}", file=sys.stderr)
+        return 2
+
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"Error reading {path}: {exc}", file=sys.stderr)
+        return 1
+
+    validator = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
+    errs = validate_doc(validator, doc, str(path), check_authority_host=False)
+    if errs:
+        for err in errs:
+            print(f"Invalid: {err}", file=sys.stderr)
+        return 1
+
+    if args.feed_url:
+        feed_errs = validate_doc(validator, doc, args.feed_url, check_authority_host=True)
+        if feed_errs:
+            for err in feed_errs:
+                print(f"Invalid: {err}", file=sys.stderr)
+            return 1
+
+    repo_did = args.did or doc.get("maintainer", {}).get("did")
+    if args.dry_run:
+        target_did = repo_did or "did:plc:example"
+        ops = build_atproto_operations(
+            doc,
+            repo_did=target_did,
+            feed_url=args.feed_url,
+            include_release=not args.no_release,
+            post_bsky=args.post_bsky,
+        )
+        write_output(
+            json.dumps(
+                {"dry_run": True, "pds": args.pds, "operations": ops},
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            args.output,
+        )
+        return 0
+
+    identifier = args.handle or repo_did
+    if not identifier:
+        print(
+            "Error: provide --handle or --did (or set maintainer.did in repo.json).",
+            file=sys.stderr,
+        )
+        return 2
+
+    password = os.environ.get(args.password_env)
+    if not password:
+        print(
+            f"Error: environment variable {args.password_env} is not set.",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        session = _xrpc_post(
+            args.pds,
+            "com.atproto.server.createSession",
+            {"identifier": identifier, "password": password},
+            timeout=args.timeout,
+        )
+        session_did = repo_did or session["did"]
+        token = session["accessJwt"]
+        ops = build_atproto_operations(
+            doc,
+            repo_did=session_did,
+            feed_url=args.feed_url,
+            include_release=not args.no_release,
+            post_bsky=args.post_bsky,
+        )
+        results = [
+            {
+                "endpoint": op["endpoint"],
+                "response": _xrpc_post(
+                    args.pds,
+                    op["endpoint"],
+                    op["payload"],
+                    bearer_token=token,
+                    timeout=args.timeout,
+                ),
+            }
+            for op in ops
+        ]
+    except (ValueError, RuntimeError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    write_output(
+        json.dumps({"pds": args.pds, "did": session_did, "results": results}, indent=2) + "\n",
+        args.output,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="reposync",
@@ -504,6 +774,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen_p.add_argument("--release-tag", help="Latest release tag.")
     gen_p.add_argument("--release-artifact", help="Release artifact/revision identifier.")
     gen_p.add_argument("--release-date", help="Release timestamp (ISO 8601 / RFC 3339).")
+    gen_p.add_argument(
+        "--also-known-as",
+        action="append",
+        help="Related identity URI (repeatable, e.g. at://did:plc:... or https://mastodon.social/@user).",
+    )
     gen_p.add_argument("-o", "--output", help="Output file path (default: stdout).")
     gen_p.set_defaults(func=cmd_generate)
 
@@ -527,6 +802,49 @@ def build_parser() -> argparse.ArgumentParser:
     feed_p.add_argument("-o", "--output", help="Output file path (default: stdout).")
     feed_p.add_argument("--strict", action="store_true", help="Fail if any URL fails or is invalid.")
     feed_p.set_defaults(func=cmd_feed)
+
+    pub_p = subparsers.add_parser(
+        "publish", help="Project a validated repo.json descriptor to external networks."
+    )
+    pub_sub = pub_p.add_subparsers(dest="target", required=True)
+    atp_p = pub_sub.add_parser(
+        "atproto", help="Publish repo.json as ATProto Lexicon records (RFC-0002)."
+    )
+    atp_p.add_argument("file", help="Path to a local repo.json file.")
+    atp_p.add_argument(
+        "--feed-url",
+        help="Canonical HTTPS URL where this repo.json is hosted (for bidirectional DID verification).",
+    )
+    atp_p.add_argument(
+        "--pds",
+        default=DEFAULT_ATPROTO_PDS,
+        help=f"ATProto PDS base URL (default: {DEFAULT_ATPROTO_PDS}).",
+    )
+    atp_p.add_argument("--did", help="Target ATProto DID (defaults to maintainer.did or session DID).")
+    atp_p.add_argument("--handle", help="ATProto handle or identifier for createSession.")
+    atp_p.add_argument(
+        "--password-env",
+        default="ATPROTO_APP_PASSWORD",
+        help="Environment variable holding the ATProto app password (default: ATPROTO_APP_PASSWORD).",
+    )
+    atp_p.add_argument(
+        "--no-release",
+        action="store_true",
+        help="Skip publishing the separate io.github.maphew.vcss.release record.",
+    )
+    atp_p.add_argument(
+        "--post-bsky",
+        action="store_true",
+        help="Also emit an app.bsky.feed.post announcement.",
+    )
+    atp_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print XRPC payloads as JSON without contacting any PDS.",
+    )
+    atp_p.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout in seconds.")
+    atp_p.add_argument("-o", "--output", help="Output file path (default: stdout).")
+    atp_p.set_defaults(func=cmd_publish_atproto)
 
     return parser
 

@@ -81,6 +81,8 @@ Abstract
      sync_status_url?})
    - latest_release (object: {tag (required), date (RFC 3339, required),
      artifact?})
+   - also_known_as (array of unique URI strings, max 16; e.g.
+     "at://did:plc:...", "https://mastodon.social/@user")
 
 4. Parser and Processing Rules
 

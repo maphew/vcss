@@ -183,6 +183,14 @@ def build_descriptor(args: argparse.Namespace) -> dict[str, Any]:
         if hinted_release["date"] != "1970-01-01T00:00:00Z":
             doc["latest_release"] = hinted_release
 
+    also_known_as = []
+    for uri in args.also_known_as or []:
+        cleaned = uri.strip()
+        if cleaned and cleaned not in also_known_as:
+            also_known_as.append(cleaned)
+    if also_known_as:
+        doc["also_known_as"] = also_known_as[:16]
+
     return doc
 
 
@@ -228,6 +236,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release-artifact", help="Release revision/artifact hash.")
     parser.add_argument(
         "--release-date", help="Release timestamp in ISO 8601 / RFC 3339 format."
+    )
+    parser.add_argument(
+        "--also-known-as",
+        action="append",
+        help="Related identity or profile URI (repeatable, e.g. at://did:plc:... or https://mastodon.social/@user).",
     )
     parser.add_argument(
         "-o",

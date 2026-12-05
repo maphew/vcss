@@ -40,6 +40,16 @@ SCHEMA = {
             "items": {"$ref": "#/$defs/mirror"},
         },
         "latest_release": {"$ref": "#/$defs/release"},
+        "also_known_as": {
+            "type": "array",
+            "uniqueItems": True,
+            "maxItems": 16,
+            "items": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9+.-]*:",
+            },
+        },
     },
     "$defs": {
         "cloneUrl": {

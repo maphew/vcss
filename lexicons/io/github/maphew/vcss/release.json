@@ -1,0 +1,58 @@
+{
+  "lexicon": 1,
+  "id": "io.github.maphew.vcss.release",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "ATProto release announcement derived from an RFC-0001 repo.json latest_release.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "name",
+          "vcs",
+          "tag",
+          "date",
+          "authorityUrl",
+          "createdAt"
+        ],
+        "properties": {
+          "repoUri": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "AT-URI of the corresponding io.github.maphew.vcss.repo record."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "vcs": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "artifact": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "date": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "authorityUrl": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}
